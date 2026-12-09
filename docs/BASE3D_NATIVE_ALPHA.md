@@ -61,7 +61,7 @@ O smoke do servidor cria mundos descartáveis de sobrevivência e criativo e abr
 
 O smoke gráfico abre o cliente com renderização por software em uma instalação temporária e conecta um jogador ao mundo local. Confirma inventário de 36 espaços, crafting 2×2, barra rápida de nove espaços e jogador vivo. Não simula cliques, combate ou movimentação; não mede FPS e não substitui a avaliação visual.
 
-Relatórios ficam em `native-build/smoke-logs/` e `native-build/client-logs/`; no CI, são enviados no artefato **Base3D-native-test-reports**. Nenhum mod de teste entra nos pacotes de distribuição.
+Relatórios ficam em `native-build/smoke-logs/` e `native-build/client-logs/`; no CI, são enviados no artefato **Base3D-native-test-reports**. Os mods de smoke test do Base3D não entram nos pacotes de distribuição. O módulo upstream `vl_unittests` é preservado, desativado por padrão.
 
 ### Resultados locais desta rodada
 

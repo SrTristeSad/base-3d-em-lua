@@ -145,7 +145,7 @@ jobs:
           python3 scripts/verify_android_apks.py \
             --directory engine/luanti/android/app/build/outputs/apk/debug \
             --report dist/android-report.json
-          apksigner_path="$(rg --files "$ANDROID_HOME/build-tools" -g apksigner | sort -V | tail -n 1)"
+          apksigner_path="$(python3 -c 'import os; from pathlib import Path; paths = sorted(Path(os.environ["ANDROID_HOME"]).glob("build-tools/*/apksigner")); assert paths, "Android SDK apksigner missing"; print(paths[-1])')"
           test -n "$apksigner_path"
           for apk in engine/luanti/android/app/build/outputs/apk/debug/*.apk; do
             "$apksigner_path" verify --verbose "$apk"
