@@ -7,3 +7,8 @@ Thumbs.db
 world.sav
 settings.ini
 *.log
+# Native build packages and Python caches (submodules have their own ignores).
+/dist/
+/native-build/
+__pycache__/
+*.pyc

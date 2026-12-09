@@ -1,111 +1,164 @@
 name: Base3D native C++ alpha
 on:
   push:
-    paths:
+    paths: &native_paths
       - 'engine/**'
       - 'games/voxelibre'
       - '.gitmodules'
-      - 'scripts/prepare_native.py'
+      - 'configs/**'
+      - 'scripts/*native*.py'
+      - 'scripts/smoke_client.py'
       - 'scripts/package_voxelibre.py'
+      - 'scripts/verify_android_apks.py'
       - 'tests/voxelibre/**'
+      - 'tests/native_*/**'
       - '.github/workflows/base3d-native.yml'
+  pull_request:
+    paths: *native_paths
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: base3d-native-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   linux-native:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
           persist-credentials: false
-      - run: |
+      - name: Testar preparacao, pacotes e verificadores
+        run: |
           python3 -m unittest discover -s tests/voxelibre -v
+          python3 scripts/prepare_native.py --check
           python3 scripts/prepare_native.py
+      - name: Instalar dependencias do motor e teste grafico
+        run: |
           cd engine/luanti
           source util/ci/common.sh
-          install_linux_deps libluajit-5.1-dev
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_LTO=OFF -DRUN_IN_PLACE=ON -DBUILD_SERVER=ON -DENABLE_UPDATE_CHECKER=OFF
-          cmake --build build --parallel 2
-          ./bin/luanti --run-unittests
-          mkdir -p games
-          cp -a ../../games/voxelibre games/voxelibre
-          ./bin/luanti --gameid list | grep -Fx voxelibre
+          install_linux_deps libluajit-5.1-dev xvfb xauth libgl1-mesa-dri
+      - name: Compilar cliente e servidor C++
+        run: |
+          cmake -S engine/luanti -B engine/luanti/build \
+            -DCMAKE_BUILD_TYPE=Release -DENABLE_LTO=OFF -DRUN_IN_PLACE=ON \
+            -DBUILD_SERVER=ON -DENABLE_UPDATE_CHECKER=OFF -DVERSION_EXTRA=base3d-alpha.2
+          cmake --build engine/luanti/build --parallel 2
+      - name: Testar o motor C++
+        run: engine/luanti/bin/luanti --run-unittests
+      - name: Testar mundos, receitas, sobrevivencia, criativo e saves
+        run: python3 scripts/smoke_native.py --timeout 240
+      - name: Abrir mundo com cliente grafico e jogador real
+        env:
+          LIBGL_ALWAYS_SOFTWARE: 'true'
+          ALSOFT_DRIVERS: 'null'
+        run: |
+          xvfb-run -a python3 scripts/smoke_client.py \
+            --client engine/luanti/bin/luanti --game games/voxelibre --timeout 180
+      - name: Guardar evidencias dos testes
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Base3D-native-test-reports
+          path: |
+            native-build/smoke-logs/
+            native-build/client-logs/
+          if-no-files-found: warn
+
   windows-x64:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
           persist-credentials: false
-      - run: |
+      - name: Preparar fontes e compilador Windows
+        run: |
           python3 scripts/prepare_native.py
           cd engine/luanti
           source util/ci/common.sh
           install_mingw_deps 64 false
           sudo ./util/buildbot/download_toolchain.sh /usr
-          EXISTING_MINETEST_DIR="$PWD" ./util/buildbot/buildwin64.sh B -DENABLE_UPDATE_CHECKER=OFF -DVERSION_EXTRA=base3d-alpha
+      - name: Compilar motor C++ Windows x64
+        run: |
+          cd engine/luanti
+          EXISTING_MINETEST_DIR="$PWD" ./util/buildbot/buildwin64.sh B \
+            -DENABLE_UPDATE_CHECKER=OFF -DVERSION_EXTRA=base3d-alpha.2
           mkdir -p "$GITHUB_WORKSPACE/native-build"
           cp B/build/*.zip "$GITHUB_WORKSPACE/native-build/"
-      - run: |
+      - name: Empacotar jogo completo, perfil e lancadores
+        run: |
           set -eu
           set -- native-build/*.zip
           test "$#" -eq 1
-          python3 scripts/package_voxelibre.py --engine-zip "$1" --game games/voxelibre --output dist/Base3D-Windows --engine-version 5.18.0-base3d-alpha --game-revision "$(git -C games/voxelibre rev-parse HEAD)"
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          p = Path('dist/Base3D-Windows/BUILD_MANIFEST.json')
-          data = json.loads(p.read_text(encoding='utf-8'))
-          data.update(engine_revision='e8f12bf1b93245cfc479ea21787beb1ec472cce9', project_source='https://github.com/SrTristeSad/base-3d-em-lua', project_revision=__import__('os').environ['GITHUB_SHA'])
-          p.write_text(json.dumps(data, indent=2)+'\n', encoding='utf-8')
-          PY
-          cp dist/Base3D-Windows/JOGAR-VOXELIBRE.bat dist/Base3D-Windows/JOGAR-BASE3D.bat
+          python3 scripts/package_voxelibre.py \
+            --engine-zip "$1" --game games/voxelibre --output dist/Base3D-Windows \
+            --engine-version 5.18.0-base3d-alpha.2 \
+            --engine-revision "$(git -C engine/luanti rev-parse HEAD)" \
+            --game-revision "$(git -C games/voxelibre rev-parse HEAD)" \
+            --project-revision "$GITHUB_SHA" --profile configs/base3d.conf
           wine dist/Base3D-Windows/bin/luanti.exe --version
-      - uses: actions/upload-artifact@v4
+          wine dist/Base3D-Windows/bin/luanti.exe --gameid list 2>&1 | tr -d '\r' | grep -Fx voxelibre
+      - uses: actions/upload-artifact@v7
         with:
           name: Base3D-native-alpha-Windows-x64
           path: dist/Base3D-Windows/
           if-no-files-found: error
+          compression-level: 2
+
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-      - run: |
+      - name: Preparar jogo e identidade Android isolada
+        run: |
           sudo apt-get update
           sudo apt-get install -y gettext
-          python3 scripts/prepare_native.py --android
+          python3 scripts/prepare_native.py --android --build-number "$GITHUB_RUN_NUMBER"
           mkdir -p engine/luanti/games
           cp -a games/voxelibre engine/luanti/games/voxelibre
-          cd engine/luanti/android
-          ./gradlew assembleDebug
-      - run: |
-          python3 - <<'PY'
-          import io, zipfile
-          from pathlib import Path
-          apks = list(Path('engine/luanti/android/app/build/outputs/apk/debug').glob('*.apk'))
-          assert apks, 'No APK generated'
-          for apk in apks:
-              with zipfile.ZipFile(apk) as z:
-                  with zipfile.ZipFile(io.BytesIO(z.read('assets/assets.zip'))) as assets:
-                      files = assets.namelist()
-                      assert 'games/voxelibre/game.conf' in files
-                      assert 'games/voxelibre/LICENSE.txt' in files
-                      assert any(f.startswith('games/voxelibre/mods/') and f.endswith('/mod.conf') for f in files)
-          PY
-      - uses: actions/upload-artifact@v4
+      - name: Verificar dependencias nativas Android fixadas
+        run: |
+          curl --fail --location --retry 3 --output /tmp/base3d-android-deps.zip \
+            https://github.com/luanti-org/luanti_android_deps/releases/download/latest/deps-lite.zip
+          echo '381f2c9c6d5ff458c30f0c66faa36cd88922205317a182670aaef8931a1f1b6b  /tmp/base3d-android-deps.zip' | sha256sum --check
+          mkdir -p engine/luanti/android/native/deps
+          unzip -q /tmp/base3d-android-deps.zip -d engine/luanti/android/native/deps
+          test -d engine/luanti/android/native/deps/armeabi-v7a
+      - name: Compilar APKs de teste com jogo incluido
+        working-directory: engine/luanti/android
+        run: ./gradlew --no-daemon assembleDebug
+      - name: Verificar APKs, bibliotecas, mods e midias
+        run: |
+          python3 scripts/verify_android_apks.py \
+            --directory engine/luanti/android/app/build/outputs/apk/debug \
+            --report dist/android-report.json
+          apksigner_path="$(rg --files "$ANDROID_HOME/build-tools" -g apksigner | sort -V | tail -n 1)"
+          test -n "$apksigner_path"
+          for apk in engine/luanti/android/app/build/outputs/apk/debug/*.apk; do
+            "$apksigner_path" verify --verbose "$apk"
+          done
+      - uses: actions/upload-artifact@v7
         with:
           name: Base3D-native-alpha-Android-debug
           path: engine/luanti/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          compression-level: 0
+      - name: Guardar manifesto de conteudo Android
+        uses: actions/upload-artifact@v7
+        with:
+          name: Base3D-native-Android-report
+          path: dist/android-report.json
           if-no-files-found: error
