@@ -1,0 +1,111 @@
+name: Base3D Alpha - Android e Windows
+
+on:
+  push:
+    branches: [alpha-native]
+    paths:
+      - '.github/workflows/alpha-native.yml'
+      - 'scripts/prepare_android_alpha.py'
+      - 'docs/ALPHA_NATIVE.md'
+      - 'games/voxelibre'
+      - '.gitmodules'
+      - 'scripts/package_voxelibre.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LUANTI_REV: e8f12bf1b93245cfc479ea21787beb1ec472cce9
+  GAME_REV: 4492ce6ff8d856daa4567abe2ea689f4e7a39842
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: luanti-org/luanti
+          ref: e8f12bf1b93245cfc479ea21787beb1ec472cce9
+          path: native-luanti
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify revisions and install tools
+        run: |
+          set -euo pipefail
+          test "$(git -C native-luanti rev-parse HEAD)" = "$LUANTI_REV"
+          test "$(git -C games/voxelibre rev-parse HEAD)" = "$GAME_REV"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gettext
+          sdkmanager --install 'platforms;android-36' 'ndk;30.0.16248370'
+      - name: Embed original game and isolate application ID
+        run: |
+          python3 scripts/prepare_android_alpha.py --engine native-luanti --game games/voxelibre
+          mkdir -p dist/android
+          git -C native-luanti diff -- android > dist/android/luanti-android-alpha.patch
+          printf 'Luanti %s\nVoxeLibre %s\n' "$LUANTI_REV" "$GAME_REV" > dist/android/SOURCES.txt
+      - name: Compile native C++ runtime and Android APKs
+        working-directory: native-luanti/android
+        run: ./gradlew --no-daemon assembleRelease
+      - name: Check assets and sign private test APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk_dir=native-luanti/android/app/build/outputs/apk/release
+          python3 scripts/prepare_android_alpha.py --game games/voxelibre --verify-assets native-luanti/android/app/src/main/assets/assets.zip
+          bt="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          test -x "$bt/apksigner"
+          key="$RUNNER_TEMP/base3d-test.jks"
+          keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias base3d-test -keyalg RSA -keysize 2048 -validity 365 -dname 'CN=Base3D Private Test'
+          for abi in arm64-v8a armeabi-v7a; do
+            input="$apk_dir/app-$abi-release-unsigned.apk"
+            output="dist/android/Base3D-Alpha-$abi.apk"
+            test -f "$input"
+            "$bt/zipalign" -f -P 16 4 "$input" "$RUNNER_TEMP/base3d-$abi.apk"
+            "$bt/apksigner" sign --ks "$key" --ks-pass pass:android --key-pass pass:android --out "$output" "$RUNNER_TEMP/base3d-$abi.apk"
+            "$bt/apksigner" verify --verbose "$output"
+            "$bt/aapt" dump badging "$output" | grep -F "package: name='br.com.srtristesad.base3d.alpha'"
+            unzip -p "$output" assets/assets.zip > "$RUNNER_TEMP/base3d-assets-$abi.zip"
+            cmp native-luanti/android/app/src/main/assets/assets.zip "$RUNNER_TEMP/base3d-assets-$abi.zip"
+            unzip -l "$output" > "$RUNNER_TEMP/apk-$abi.txt"
+            grep -F "lib/$abi/libluanti.so" "$RUNNER_TEMP/apk-$abi.txt"
+          done
+          (cd dist/android && sha256sum *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Base3D-Alpha-Android
+          path: dist/android/
+          if-no-files-found: error
+          retention-days: 30
+
+  windows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Test and package existing native Windows base
+        run: |
+          set -euo pipefail
+          test "$(git -C games/voxelibre rev-parse HEAD)" = "$GAME_REV"
+          python3 -m unittest discover -s tests/voxelibre -v
+          curl --fail --location --retry 4 --output /tmp/luanti-win64.zip https://github.com/luanti-org/luanti/releases/download/5.18.0/luanti-5.18.0-win64.zip
+          echo "bebce52b58555d8208bf16767d0717788479fef23c35ec8d7bf287774d641835  /tmp/luanti-win64.zip" | sha256sum --check
+          python3 scripts/package_voxelibre.py --engine-zip /tmp/luanti-win64.zip --game games/voxelibre --output dist/VoxeLibre-Luanti-Windows --engine-version 5.18.0 --game-revision "$GAME_REV"
+          test -f dist/VoxeLibre-Luanti-Windows/JOGAR-VOXELIBRE.bat
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Base3D-Alpha-Windows-x64
+          path: dist/VoxeLibre-Luanti-Windows/
+          if-no-files-found: error
+          retention-days: 30
