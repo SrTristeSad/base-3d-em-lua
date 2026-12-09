@@ -1,0 +1,111 @@
+name: Base3D native C++ alpha
+on:
+  push:
+    paths:
+      - 'engine/**'
+      - 'games/voxelibre'
+      - '.gitmodules'
+      - 'scripts/prepare_native.py'
+      - 'scripts/package_voxelibre.py'
+      - 'tests/voxelibre/**'
+      - '.github/workflows/base3d-native.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - run: |
+          python3 -m unittest discover -s tests/voxelibre -v
+          python3 scripts/prepare_native.py
+          cd engine/luanti
+          source util/ci/common.sh
+          install_linux_deps libluajit-5.1-dev
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_LTO=OFF -DRUN_IN_PLACE=ON -DBUILD_SERVER=ON -DENABLE_UPDATE_CHECKER=OFF
+          cmake --build build --parallel 2
+          ./bin/luanti --run-unittests
+          mkdir -p games
+          cp -a ../../games/voxelibre games/voxelibre
+          ./bin/luanti --gameid list | grep -Fx voxelibre
+  windows-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - run: |
+          python3 scripts/prepare_native.py
+          cd engine/luanti
+          source util/ci/common.sh
+          install_mingw_deps 64 false
+          sudo ./util/buildbot/download_toolchain.sh /usr
+          EXISTING_MINETEST_DIR="$PWD" ./util/buildbot/buildwin64.sh B -DENABLE_UPDATE_CHECKER=OFF -DVERSION_EXTRA=base3d-alpha
+          mkdir -p "$GITHUB_WORKSPACE/native-build"
+          cp B/build/*.zip "$GITHUB_WORKSPACE/native-build/"
+      - run: |
+          set -eu
+          set -- native-build/*.zip
+          test "$#" -eq 1
+          python3 scripts/package_voxelibre.py --engine-zip "$1" --game games/voxelibre --output dist/Base3D-Windows --engine-version 5.18.0-base3d-alpha --game-revision "$(git -C games/voxelibre rev-parse HEAD)"
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p = Path('dist/Base3D-Windows/BUILD_MANIFEST.json')
+          data = json.loads(p.read_text(encoding='utf-8'))
+          data.update(engine_revision='e8f12bf1b93245cfc479ea21787beb1ec472cce9', project_source='https://github.com/SrTristeSad/base-3d-em-lua', project_revision=__import__('os').environ['GITHUB_SHA'])
+          p.write_text(json.dumps(data, indent=2)+'\n', encoding='utf-8')
+          PY
+          cp dist/Base3D-Windows/JOGAR-VOXELIBRE.bat dist/Base3D-Windows/JOGAR-BASE3D.bat
+          wine dist/Base3D-Windows/bin/luanti.exe --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Base3D-native-alpha-Windows-x64
+          path: dist/Base3D-Windows/
+          if-no-files-found: error
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y gettext
+          python3 scripts/prepare_native.py --android
+          mkdir -p engine/luanti/games
+          cp -a games/voxelibre engine/luanti/games/voxelibre
+          cd engine/luanti/android
+          ./gradlew assembleDebug
+      - run: |
+          python3 - <<'PY'
+          import io, zipfile
+          from pathlib import Path
+          apks = list(Path('engine/luanti/android/app/build/outputs/apk/debug').glob('*.apk'))
+          assert apks, 'No APK generated'
+          for apk in apks:
+              with zipfile.ZipFile(apk) as z:
+                  with zipfile.ZipFile(io.BytesIO(z.read('assets/assets.zip'))) as assets:
+                      files = assets.namelist()
+                      assert 'games/voxelibre/game.conf' in files
+                      assert 'games/voxelibre/LICENSE.txt' in files
+                      assert any(f.startswith('games/voxelibre/mods/') and f.endswith('/mod.conf') for f in files)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Base3D-native-alpha-Android-debug
+          path: engine/luanti/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

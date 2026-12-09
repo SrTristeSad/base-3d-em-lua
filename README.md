@@ -1,4 +1,24 @@
-# Base 3D em Lua — VoxeLibre completo (Luanti)
+# Base3D — motor C++ (Luanti) + VoxeLibre
+
+**Direção ativa:** compilar e modificar o motor Luanti em C++ e manter o gameplay VoxeLibre em Lua. O motor experimental Lua/LÖVR fica preservado, sem ser requisito da Alpha.
+
+## Alpha nativa em desenvolvimento
+
+- Fonte do motor: `engine/luanti/`, Luanti 5.18.0, revisão fixa `e8f12bf1b93245cfc479ea21787beb1ec472cce9`.
+- Jogo: `games/voxelibre/`, submódulo original completo.
+- Alterações próprias: `scripts/prepare_native.py`, aplicadas ao código-fonte antes da compilação.
+- Builds: [Base3D native C++ alpha](../../actions/workflows/base3d-native.yml), Linux (compilação/testes), Windows x64 e Android (APK debug com jogo incluído).
+- **Status:** primeira integração de código-fonte e pipeline. Ainda depende de CI verde e testes em dispositivos; não é uma Alpha validada.
+
+```sh
+git clone --recurse-submodules https://github.com/SrTristeSad/base-3d-em-lua.git
+cd base-3d-em-lua
+python3 scripts/prepare_native.py
+```
+
+[Plano de finalização e critérios de aceite](docs/BASE3D_NATIVE_ALPHA.md). A distribuição anterior com o Luanti oficial permanece disponível como alternativa, descrita abaixo.
+
+---
 
 **Base principal atual: [VoxeLibre](https://github.com/VoxeLibre/VoxeLibre)**,
 com motor **[Luanti](https://www.luanti.org/)**. A partir desta migração,
@@ -12,9 +32,9 @@ do jogo, e desenvolver nossas alterações em cima dela.
 > (por exemplo, mudanças de geração e Cubic Chunks) ainda será
 > definida e implementada, não está presente por padrão.
 
-## Novo desenvolvimento: motor Luanti em Lua (experimental)
+## Arquivo histórico: motor Luanti em Lua (experimental, congelado)
 
-Começamos a reconstrução de um motor voxel **em Lua**, visando
+Anteriormente começamos a reconstrução de um motor voxel **em Lua**, visando
 compatibilidade progressiva com a API Luanti e o VoxeLibre.
 O código independente fica em [`lua-engine/`](lua-engine/README.md).
 

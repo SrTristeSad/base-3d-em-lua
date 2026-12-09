@@ -1,3 +1,6 @@
 [submodule "games/voxelibre"]
 	path = games/voxelibre
 	url = https://github.com/VoxeLibre/VoxeLibre.git
+[submodule "engine/luanti"]
+	path = engine/luanti
+	url = https://github.com/luanti-org/luanti.git
